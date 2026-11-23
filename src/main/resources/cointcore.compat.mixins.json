@@ -5,6 +5,7 @@
   "plugin": "com.mawlee.cointcore.mixin.CointCoreMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "customnpcs.MarkDataConcurrencyMixin",
     "modularbees.TileAENetworkHostRsMixin",
     "modularbees.TileMEExportRsMixin",
     "modularbees.TileMEImportRsMixin",

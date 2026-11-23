@@ -422,6 +422,7 @@ public final class CointCoreMixinPlugin implements IMixinConfigPlugin {
         putAll(map, APOTHIC_SPAWNERS_MIXINS, "apothic_spawners");
         putAll(map, AE2_MIXINS, "ae2");
         putAll(map, Set.of("com.mawlee.cointcore.mixin.advancedae.AutoStockIdleScanMixin"), "ae2", "advanced_ae");
+        putAll(map, Set.of("com.mawlee.cointcore.mixin.customnpcs.MarkDataConcurrencyMixin"), "customnpcs");
         putAll(map, Set.of("com.mawlee.cointcore.mixin.mekanism.ItemHandlerManagerMixin"), "mekanism");
         putAll(map, Set.of("com.mawlee.cointcore.mixin.integratedtunnels.EmptySourceSlotMixin"),
                 "cyclopscore", "commoncapabilities", "integratedtunnels");
