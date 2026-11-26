@@ -1,10 +1,13 @@
 package com.mawlee.cointcore.questrank;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.UUID;
 
 /**
- * Pure decisions for per-player quest-rank grants. Never implies group removal.
- * Team-join and team-progress inference are not grant reasons.
+ * Shared team quest grants. Notifications are not a substitute for the full member list:
+ * offline members must receive the rank too. Never implies group removal.
  */
 public final class QuestRankTeamSyncLogic {
     public static final String REASON_SWEEP = "sweep";
@@ -41,5 +44,20 @@ public final class QuestRankTeamSyncLogic {
 
     public static boolean shouldBackoff(String reason) {
         return REASON_SWEEP.equals(reason);
+    }
+
+    public static Set<UUID> recipients(Collection<UUID> teamMembers, UUID fallbackPlayer) {
+        Set<UUID> result = new LinkedHashSet<>();
+        if (teamMembers != null) {
+            for (UUID member : teamMembers) {
+                if (member != null) {
+                    result.add(member);
+                }
+            }
+        }
+        if (result.isEmpty() && fallbackPlayer != null) {
+            result.add(fallbackPlayer);
+        }
+        return Set.copyOf(result);
     }
 }

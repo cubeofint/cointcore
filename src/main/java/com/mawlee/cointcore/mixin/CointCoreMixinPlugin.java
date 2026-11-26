@@ -317,7 +317,8 @@ public final class CointCoreMixinPlugin implements IMixinConfigPlugin {
     );
 
     private static final Set<String> IMMERSIVE_ENGINEERING_MIXINS = Set.of(
-            "com.mawlee.cointcore.mixin.immersiveengineering.ChunkLoaderLogicMixin"
+            "com.mawlee.cointcore.mixin.immersiveengineering.ChunkLoaderLogicMixin",
+            "com.mawlee.cointcore.mixin.immersiveengineering.ItemUtilsDurabilityMixin"
     );
 
     private static final Set<String> RAILCRAFT_MIXINS = Set.of(

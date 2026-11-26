@@ -44,7 +44,8 @@ class FtbQuestProgressHookTest {
         assertTrue(service.contains("onMappedQuestCompleted"));
         assertTrue(service.contains("onPlayerJoin"));
         assertTrue(service.contains("sweep"));
-        assertFalse(service.contains("syncTeam"));
+        assertTrue(service.contains("FtbQuestProgress.members(teamId)"));
+        assertFalse(service.contains("resetMappedQuest"));
         assertFalse(service.contains("FtbTeamJoinHook"));
         assertFalse(Files.exists(Path.of("src/main/java/com/mawlee/cointcore/questrank/FtbTeamJoinHook.java")));
     }
@@ -53,10 +54,10 @@ class FtbQuestProgressHookTest {
     void teamDataLookupUsesUuidOverloadsNotGetTeamDataUuid() throws IOException {
         String progress = Files.readString(PROGRESS);
         assertTrue(progress.contains("getNullableTeamData(teamId)"));
-        assertTrue(progress.contains("getOrCreateTeamData(teamId)"));
+        assertFalse(progress.contains("getOrCreateTeamData(teamId)"));
         assertTrue(progress.contains("getCurrentPlayer"));
         assertFalse(progress.contains("getTeamData(teamId)"));
-        assertFalse(progress.contains("completedMapped"));
+        assertTrue(progress.contains("completedMapped"));
     }
 
     @Test

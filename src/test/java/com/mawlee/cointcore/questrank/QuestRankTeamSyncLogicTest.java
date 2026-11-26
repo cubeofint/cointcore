@@ -3,6 +3,8 @@ package com.mawlee.cointcore.questrank;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
+import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -55,5 +57,32 @@ class QuestRankTeamSyncLogicTest {
                 Set.of("explorer", "titan", "admin"),
                 TABLE
         ).isEmpty());
+    }
+
+    @Test
+    void completionIncludesOfflineMembersAndExcludesOutsideActor() {
+        UUID online = UUID.randomUUID();
+        UUID offline = UUID.randomUUID();
+        UUID outsider = UUID.randomUUID();
+        assertEquals(Set.of(online, offline), QuestRankTeamSyncLogic.recipients(
+                List.of(online, offline, online), outsider));
+    }
+
+    @Test
+    void soloFallbackRequiresAnAttributedPlayer() {
+        UUID player = UUID.randomUUID();
+        assertEquals(Set.of(player), QuestRankTeamSyncLogic.recipients(Set.of(), player));
+        assertTrue(QuestRankTeamSyncLogic.recipients(Set.of(), null).isEmpty());
+    }
+
+    @Test
+    void repeatedCompletionRecordsEachTeammateOnlyOnce() {
+        UUID player = UUID.randomUUID();
+        UUID offline = UUID.randomUUID();
+        QuestRankCompletionStore store = new QuestRankCompletionStore();
+        Set<UUID> team = QuestRankTeamSyncLogic.recipients(Set.of(player, offline), player);
+        for (UUID member : team) assertTrue(store.record(member, EXPLORER));
+        for (UUID member : team) assertFalse(store.record(member, EXPLORER));
+        assertEquals(Set.of(EXPLORER), store.completed(offline));
     }
 }

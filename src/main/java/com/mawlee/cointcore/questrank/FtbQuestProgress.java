@@ -4,9 +4,8 @@ import com.mojang.logging.LogUtils;
 import dev.ftb.mods.ftbquests.quest.Quest;
 import dev.ftb.mods.ftbquests.quest.ServerQuestFile;
 import dev.ftb.mods.ftbquests.quest.TeamData;
-import dev.ftb.mods.ftbquests.quest.task.Task;
-import dev.ftb.mods.ftbquests.util.ProgressChange;
-import net.minecraft.Util;
+import dev.ftb.mods.ftbteams.api.FTBTeamsAPI;
+import dev.ftb.mods.ftbteams.api.Team;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -15,11 +14,14 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Typed FTB Quests 2101.1.36 access. Rank grants do not read team completion.
+ * Typed FTB Quests 2101.1.36 / FTB Teams access for shared rank progress.
  *
  * <p>{@link ServerQuestFile} signatures used here:
  * <ul>
@@ -75,42 +77,59 @@ public final class FtbQuestProgress {
         }
     }
 
-    /**
-     * Resets one mapped rank quest (and its tasks) on the team so a teammate can complete it.
-     * Uses {@link Quest#forceProgress} plus {@link TeamData#setProgress}(task, 0) so leftover
-     * task progress cannot auto-complete the quest again on login.
-     */
-    public static boolean resetMappedQuest(UUID teamId, long questId, UUID playerId) {
+    public static Set<UUID> members(UUID teamId) {
+        if (teamId == null || !isManagerLoaded()) {
+            return Set.of();
+        }
+        return FTBTeamsAPI.api().getManager().getTeamByID(teamId)
+                .map(team -> Set.copyOf(team.getMembers())).orElse(Set.of());
+    }
+
+    public static Set<UUID> membersForPlayer(UUID playerId) {
+        return teamOf(playerId).map(team -> Set.copyOf(team.getMembers())).orElse(Set.of());
+    }
+
+    public static Set<UUID> allMembers() {
+        if (!isManagerLoaded()) {
+            return Set.of();
+        }
+        Set<UUID> members = new LinkedHashSet<>();
+        for (Team team : FTBTeamsAPI.api().getManager().getTeams()) {
+            members.addAll(team.getMembers());
+        }
+        return Set.copyOf(members);
+    }
+
+    /** Read only: a sync must not reset progress, tasks or reward claims. */
+    public static Set<Long> completedMapped(UUID playerId, Set<Long> mappedIds) {
         ServerQuestFile file = serverFile();
-        if (file == null || teamId == null) {
-            return false;
+        Optional<Team> team = teamOf(playerId);
+        if (file == null || team.isEmpty() || mappedIds == null || mappedIds.isEmpty()) {
+            return Set.of();
         }
-        try {
-            TeamData data = teamData(file, teamId);
-            if (data == null) {
-                return false;
-            }
+        TeamData data = teamData(file, team.get().getId());
+        if (data == null) {
+            return Set.of();
+        }
+        Set<Long> completed = new LinkedHashSet<>();
+        for (long questId : mappedIds) {
             Quest quest = file.getQuest(questId);
-            if (quest == null) {
-                return false;
+            if (quest != null && data.isCompleted(quest)) {
+                completed.add(questId);
             }
-            UUID actor = playerId == null ? Util.NIL_UUID : playerId;
-            ProgressChange change = new ProgressChange(quest, actor);
-            change.setReset(true);
-            quest.forceProgress(data, change);
-            Collection<?> tasks = quest.getTasks();
-            if (tasks != null) {
-                for (Object taskObj : tasks) {
-                    if (taskObj instanceof Task task) {
-                        data.setProgress(task, 0L);
-                    }
-                }
-            }
-            return true;
-        } catch (RuntimeException exception) {
-            LOGGER.debug("Failed to reset mapped rank quest {} for team {}", QuestRankIds.toHex(questId), teamId, exception);
-            return false;
         }
+        return Set.copyOf(completed);
+    }
+
+    private static Optional<Team> teamOf(UUID playerId) {
+        if (playerId == null || !isManagerLoaded()) {
+            return Optional.empty();
+        }
+        return FTBTeamsAPI.api().getManager().getTeamForPlayerID(playerId);
+    }
+
+    private static boolean isManagerLoaded() {
+        return isTeamsLoaded() && FTBTeamsAPI.api().isManagerLoaded();
     }
 
     public static List<UUID> playerIds(Collection<?> players) {
@@ -135,11 +154,7 @@ public final class FtbQuestProgress {
         if (file == null || teamId == null) {
             return null;
         }
-        TeamData existing = file.getNullableTeamData(teamId);
-        if (existing != null) {
-            return existing;
-        }
-        return file.getOrCreateTeamData(teamId);
+        return file.getNullableTeamData(teamId);
     }
 
     private static ServerQuestFile serverFile() {

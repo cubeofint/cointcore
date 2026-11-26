@@ -19,9 +19,8 @@ import java.util.Map;
 
 /**
  * File: {@code config/cointcore/quest-ranks.json}.
- * Maps FTB Quests ids (hex) to LuckPerms groups. Rank completions are per-player;
- * {@code resetRankQuestTeamProgress} (default true) clears that quest on the FTB team
- * after crediting so a teammate can complete it themselves.
+ * Maps shared FTB Quests ids (hex) to LuckPerms groups for every team member.
+ * The legacy {@code resetRankQuestTeamProgress} key is accepted but ignored.
  */
 public final class QuestRankConfig {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -123,7 +122,7 @@ public final class QuestRankConfig {
             FileData data = new FileData();
             data.enabled = true;
             data.sweepIntervalSeconds = DEFAULT_SWEEP_INTERVAL_SECONDS;
-            data.resetRankQuestTeamProgress = true;
+            data.resetRankQuestTeamProgress = false;
             data.quests = defaultQuests();
             return data;
         }

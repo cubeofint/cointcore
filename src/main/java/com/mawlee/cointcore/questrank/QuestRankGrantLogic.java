@@ -8,7 +8,7 @@ import java.util.Set;
 
 /**
  * Pure grant decision: every mapped group whose quest is complete and that the player
- * does not already hold (direct or inherited). Never removes groups.
+ * does not already hold directly. Never removes groups.
  */
 public final class QuestRankGrantLogic {
     private QuestRankGrantLogic() {

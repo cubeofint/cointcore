@@ -13,7 +13,7 @@ class QuestRankSettingsTest {
     void missingKeysKeepEnabledDefaultsAndNineMappings() {
         QuestRankSettings settings = QuestRankSettings.from(null, null, null, null);
         assertTrue(settings.enabled());
-        assertTrue(settings.resetRankQuestTeamProgress());
+        assertFalse(settings.resetRankQuestTeamProgress());
         assertEquals(20, settings.sweepIntervalSeconds());
         assertEquals(400, settings.sweepIntervalTicks());
         assertEquals(9, settings.table().size());
@@ -55,6 +55,11 @@ class QuestRankSettingsTest {
     void defaultSweepIsTwentySecondsForLoginPlusSweepPath() {
         assertEquals(20, QuestRankSettings.DEFAULT_SWEEP_INTERVAL_SECONDS);
         assertEquals(400, QuestRankSettings.defaults().sweepIntervalTicks());
-        assertTrue(QuestRankSettings.defaults().resetRankQuestTeamProgress());
+        assertFalse(QuestRankSettings.defaults().resetRankQuestTeamProgress());
+    }
+
+    @Test
+    void legacyResetFlagCannotEraseSharedTeamProgress() {
+        assertFalse(QuestRankSettings.from(true, 20, true, null).resetRankQuestTeamProgress());
     }
 }

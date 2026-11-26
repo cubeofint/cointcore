@@ -18,14 +18,21 @@ public final class QuestRankStoreCodec {
 
     public static Map<String, Object> saveMap(QuestRankCompletionStore store) {
         List<Map<String, Object>> players = new ArrayList<>();
-        for (Map.Entry<UUID, Set<Long>> entry : store.snapshot().entrySet()) {
+        Map<UUID, Set<Long>> completed = store.snapshot();
+        Map<UUID, Set<Long>> revoked = store.revokedSnapshot();
+        Set<UUID> ids = new LinkedHashSet<>(completed.keySet());
+        ids.addAll(revoked.keySet());
+        for (UUID playerId : ids) {
             Map<String, Object> player = new LinkedHashMap<>();
-            player.put("player_id", entry.getKey().toString());
+            player.put("player_id", playerId.toString());
             List<String> quests = new ArrayList<>();
-            for (long questId : entry.getValue()) {
+            for (long questId : completed.getOrDefault(playerId, Set.of())) {
                 quests.add(QuestRankIds.toHex(questId));
             }
             player.put("quests", quests);
+            if (revoked.containsKey(playerId)) {
+                player.put("revoked", revoked.get(playerId).stream().map(QuestRankIds::toHex).toList());
+            }
             players.add(player);
         }
         Map<String, Object> root = new LinkedHashMap<>();
@@ -35,6 +42,7 @@ public final class QuestRankStoreCodec {
 
     public static void loadMap(QuestRankCompletionStore store, Map<String, Object> root) {
         Map<UUID, Set<Long>> loaded = new LinkedHashMap<>();
+        Map<UUID, Set<Long>> revoked = new LinkedHashMap<>();
         if (root == null) {
             store.replaceAll(loaded);
             return;
@@ -70,7 +78,19 @@ public final class QuestRankStoreCodec {
             if (!quests.isEmpty()) {
                 loaded.put(playerId, quests);
             }
+            Set<Long> revokedQuests = new LinkedHashSet<>();
+            if (playerMap.get("revoked") instanceof List<?> questList) {
+                for (Object value : questList) {
+                    if (value instanceof String hex) {
+                        QuestRankIds.parseHex(hex).ifPresent(revokedQuests::add);
+                    }
+                }
+            }
+            if (!revokedQuests.isEmpty()) {
+                revoked.put(playerId, revokedQuests);
+            }
         }
         store.replaceAll(loaded);
+        store.loadRevoked(revoked);
     }
 }

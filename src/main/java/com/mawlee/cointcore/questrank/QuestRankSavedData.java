@@ -42,8 +42,8 @@ public final class QuestRankSavedData extends SavedData {
     }
 
     public int forget(UUID playerId, Set<Long> questIds) {
-        int removed = store.forget(playerId, questIds);
-        if (removed > 0) {
+        int removed = store.revoke(playerId, questIds);
+        if (playerId != null && questIds != null && !questIds.isEmpty()) {
             setDirty();
         }
         return removed;
@@ -67,6 +67,7 @@ public final class QuestRankSavedData extends SavedData {
             return data;
         }
         Map<UUID, Set<Long>> loaded = new HashMap<>();
+        Map<UUID, Set<Long>> revoked = new HashMap<>();
         ListTag players = tag.getList(PLAYERS_KEY, Tag.TAG_COMPOUND);
         for (Tag entryTag : players) {
             if (!(entryTag instanceof CompoundTag entry)) {
@@ -84,27 +85,43 @@ public final class QuestRankSavedData extends SavedData {
                 if (!quests.isEmpty()) {
                     loaded.put(playerId, quests);
                 }
+                Set<Long> revokedQuests = new LinkedHashSet<>();
+                for (Tag questTag : entry.getList("revoked", Tag.TAG_STRING)) {
+                    QuestRankIds.parseHex(questTag.getAsString()).ifPresent(revokedQuests::add);
+                }
+                if (!revokedQuests.isEmpty()) {
+                    revoked.put(playerId, revokedQuests);
+                }
             } catch (IllegalArgumentException ignored) {
             }
         }
         data.store.replaceAll(loaded);
+        data.store.loadRevoked(revoked);
         return data;
     }
 
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         ListTag players = new ListTag();
-        for (Map.Entry<UUID, Set<Long>> entry : store.snapshot().entrySet()) {
-            if (entry.getValue().isEmpty()) {
-                continue;
-            }
+        Map<UUID, Set<Long>> completed = store.snapshot();
+        Map<UUID, Set<Long>> revoked = store.revokedSnapshot();
+        Set<UUID> ids = new LinkedHashSet<>(completed.keySet());
+        ids.addAll(revoked.keySet());
+        for (UUID playerId : ids) {
             CompoundTag playerTag = new CompoundTag();
-            playerTag.putUUID("player_id", entry.getKey());
+            playerTag.putUUID("player_id", playerId);
             ListTag quests = new ListTag();
-            for (long questId : entry.getValue()) {
+            for (long questId : completed.getOrDefault(playerId, Set.of())) {
                 quests.add(StringTag.valueOf(QuestRankIds.toHex(questId)));
             }
             playerTag.put("quests", quests);
+            ListTag revokedQuests = new ListTag();
+            for (long questId : revoked.getOrDefault(playerId, Set.of())) {
+                revokedQuests.add(StringTag.valueOf(QuestRankIds.toHex(questId)));
+            }
+            if (!revokedQuests.isEmpty()) {
+                playerTag.put("revoked", revokedQuests);
+            }
             players.add(playerTag);
         }
         tag.put(PLAYERS_KEY, players);

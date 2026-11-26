@@ -19,12 +19,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Grants LuckPerms groups for mapped FTB rank quests to the player who completed them.
- * FTB Quests progress is team-shared, so completion is attributed via
- * {@code ServerQuestFile.getCurrentPlayer()} and stored per player. Groups are never removed.
+ * Grants mapped quest ranks to every current FTB team member, including offline players.
+ * Earned ranks are also stored per player and are never removed by synchronization.
  *
- * <p>Login and sweep only replay already recorded per-player completions. They do not
- * infer ranks from team quest progress, grant teammates, or grant on team join.
+ * <p>Login and sweep reconcile completed team quests as well as stored grants, repairing
+ * missed events and granting existing team progress to new members. FTB progress is never reset.
  *
  * <p>Prefix sync path: {@link LuckPermsUsers#addGroups} uses LuckPerms {@code modifyUser}
  * (console-level API, not a player command). That save fires {@code UserDataRecalculateEvent}.
@@ -143,12 +142,11 @@ public final class QuestRankService {
             if (group.isEmpty()) {
                 return;
             }
-            Optional<UUID> playerId = QuestRankAttribution.completingPlayer(
-                    currentPlayerId,
-                    notifiedPlayers,
-                    onlineMembers
-            );
-            if (playerId.isEmpty()) {
+            Set<UUID> members = FtbQuestProgress.members(teamId);
+            Optional<UUID> fallback = QuestRankAttribution.completingPlayer(
+                    currentPlayerId, notifiedPlayers, onlineMembers);
+            Set<UUID> recipients = QuestRankTeamSyncLogic.recipients(members, fallback.orElse(null));
+            if (recipients.isEmpty()) {
                 LOGGER.debug(
                         "Quest-rank skip unattributed completion quest={}",
                         QuestRankIds.toHex(questId)
@@ -159,18 +157,14 @@ public final class QuestRankService {
             if (minecraftServer == null) {
                 return;
             }
-            boolean firstCompletion = QuestRankSavedData.get(minecraftServer).record(playerId.get(), questId);
-            CACHE.invalidatePlayer(playerId.get());
-            // Only the first completion frees the quest for teammates. Stat / advancement tasks re-complete from the
-            // same player's lasting progress right after a reset, which looped reset -> "Quest completed" spam.
-            if (firstCompletion && QuestRankConfig.get().resetRankQuestTeamProgress() && teamId != null) {
-                try {
-                    FtbQuestProgress.resetMappedQuest(teamId, questId, playerId.get());
-                } catch (Throwable exception) {
-                    warnOnce("reset:" + teamId, exception);
-                }
+            QuestRankSavedData saved = QuestRankSavedData.get(minecraftServer);
+            for (UUID playerId : recipients) {
+                saved.record(playerId, questId);
+                CACHE.invalidatePlayer(playerId);
             }
-            grantRecorded(minecraftServer, playerId.get(), QuestRankTeamSyncLogic.REASON_QUEST_COMPLETE);
+            if (LuckPermsIntegration.isAvailable()) {
+                grantPlayers(minecraftServer, recipients, QuestRankTeamSyncLogic.REASON_QUEST_COMPLETE);
+            }
         } catch (Throwable exception) {
             warnOnce(playerKey(currentPlayerId), exception);
         }
@@ -185,14 +179,21 @@ public final class QuestRankService {
             if (minecraftServer == null || !ready()) {
                 return remember(SyncSummary.unavailable(reason));
             }
-            List<UUID> players = new ArrayList<>();
+            Set<UUID> players = new LinkedHashSet<>();
             for (ServerPlayer player : minecraftServer.getPlayerList().getPlayers()) {
                 if (player != null) {
                     players.add(player.getUUID());
+                    if (fullPass) {
+                        CACHE.invalidatePlayer(player.getUUID());
+                    }
                 }
             }
             if (fullPass) {
-                LOGGER.debug("Quest-rank full-pass sweep of {} online players", players.size());
+                players.addAll(FtbQuestProgress.allMembers());
+                if (QuestRankTeamSyncLogic.REASON_COMMAND.equals(reason)) {
+                    CACHE.reset();
+                }
+                LOGGER.debug("Quest-rank full-pass sweep of {} players", players.size());
             }
             return remember(grantPlayers(minecraftServer, players, reason));
         } catch (Throwable exception) {
@@ -206,7 +207,9 @@ public final class QuestRankService {
             if (player == null || !ready()) {
                 return player == null ? SyncSummary.EMPTY : remember(SyncSummary.unavailable(reason));
             }
-            return remember(grantRecorded(player.server, player.getUUID(), reason));
+            Set<UUID> recipients = QuestRankTeamSyncLogic.recipients(
+                    FtbQuestProgress.membersForPlayer(player.getUUID()), player.getUUID());
+            return remember(grantPlayers(player.server, recipients, reason));
         } catch (Throwable exception) {
             UUID playerId = player == null ? null : player.getUUID();
             warnOnce(playerKey(playerId), exception);
@@ -251,6 +254,9 @@ public final class QuestRankService {
                 continue;
             }
             try {
+                if (!QuestRankTeamSyncLogic.shouldBackoff(QuestRankTeamSyncLogic.grantReason(reason))) {
+                    CACHE.invalidatePlayer(playerId);
+                }
                 SyncSummary part = grantRecorded(minecraftServer, playerId, reason);
                 scanned += part.scanned();
                 granted += part.granted();
@@ -273,7 +279,11 @@ public final class QuestRankService {
         if (minecraftServer == null || playerId == null || table.isEmpty()) {
             return new SyncSummary(callerReason, 0, 0, 0, 0, List.of(), table.isEmpty() ? "no mappings" : "ok");
         }
-        Set<Long> recorded = mappedCompletions(QuestRankSavedData.get(minecraftServer).completed(playerId), table);
+        QuestRankSavedData saved = QuestRankSavedData.get(minecraftServer);
+        for (long questId : FtbQuestProgress.completedMapped(playerId, table.questIds())) {
+            saved.record(playerId, questId);
+        }
+        Set<Long> recorded = mappedCompletions(saved.completed(playerId), table);
         int hash = QuestRankGrantCache.hashCompleted(recorded);
         String reason = QuestRankTeamSyncLogic.grantReason(callerReason);
         boolean cacheHit = CACHE.alreadyGranted(playerId, hash);
@@ -290,12 +300,15 @@ public final class QuestRankService {
         if (online) {
             Set<String> held = LuckPermsUsers.directGroupNames(playerId);
             List<String> missing = QuestRankGrantLogic.groupsToGrant(recorded, held, table);
-            if (QuestRankTeamSyncLogic.shouldBackoff(reason)) {
-                missing = QuestRankGrantBackoff.filter(playerId, missing);
-            }
             int already = Math.max(0, mapped - missing.size());
             if (missing.isEmpty()) {
                 CACHE.markGranted(playerId, hash);
+                return new SyncSummary(reason, 1, 0, already, 0, List.of(), "ok");
+            }
+            if (QuestRankTeamSyncLogic.shouldBackoff(reason)) {
+                missing = QuestRankGrantBackoff.filter(playerId, missing);
+            }
+            if (missing.isEmpty()) {
                 return new SyncSummary(reason, 1, 0, already, 0, List.of(), "ok");
             }
             scheduleGrant(minecraftServer, playerId, recorded, hash, table, reason, missing, fallbackName);
@@ -338,17 +351,21 @@ public final class QuestRankService {
     ) {
         LuckPermsUsers.loadUser(playerId).thenCompose(user -> {
             if (user == null) {
-                return CompletableFuture.completedFuture(null);
+                return CompletableFuture.failedFuture(new IllegalStateException("LuckPerms user did not load"));
             }
             Set<String> held = LuckPermsUsers.directGroupNamesOf(user);
             List<String> missing = knownMissing != null
                     ? knownMissing
                     : QuestRankGrantLogic.groupsToGrant(completed, held, table);
+            if (missing.isEmpty()) {
+                CACHE.markGranted(playerId, completedHash);
+                cleanupIfOffline(minecraftServer, playerId, user);
+                return CompletableFuture.completedFuture(null);
+            }
             if (knownMissing == null && QuestRankTeamSyncLogic.shouldBackoff(reason)) {
                 missing = QuestRankGrantBackoff.filter(playerId, missing);
             }
             if (missing.isEmpty()) {
-                CACHE.markGranted(playerId, completedHash);
                 cleanupIfOffline(minecraftServer, playerId, user);
                 return CompletableFuture.completedFuture(null);
             }
@@ -356,8 +373,9 @@ public final class QuestRankService {
             List<String> toGrant = missing;
             return LuckPermsUsers.addGroups(playerId, toGrant).whenComplete((ignored, error) -> {
                 try {
-                    finishGrant(playerId, name, toGrant, completed, table, reason, error);
-                    if (error == null) {
+                    boolean granted = finishGrant(playerId, name, toGrant, completed, table, reason, error);
+                    if (granted && QuestRankGrantLogic.groupsToGrant(
+                            completed, LuckPermsUsers.directGroupNamesOf(user), table).isEmpty()) {
                         CACHE.markGranted(playerId, completedHash);
                     }
                 } finally {
@@ -376,7 +394,7 @@ public final class QuestRankService {
         });
     }
 
-    private static void finishGrant(
+    private static boolean finishGrant(
             UUID playerId,
             String name,
             List<String> groups,
@@ -397,9 +415,10 @@ public final class QuestRankService {
                         error.toString()
                 );
             }
-            return;
+            return false;
         }
         Set<String> held = LuckPermsUsers.directGroupNames(playerId);
+        boolean complete = true;
         for (String group : groups) {
             if (held.contains(group)) {
                 QuestRankGrantBackoff.clear(playerId, group);
@@ -413,6 +432,7 @@ public final class QuestRankService {
                 );
                 continue;
             }
+            complete = false;
             if (QuestRankGrantBackoff.markMissingAfterWrite(playerId, group)) {
                 LOGGER.warn(
                         "Quest rank grant wrote no inheritance node: player={} uuid={} group={} quest={} reason={}",
@@ -424,6 +444,7 @@ public final class QuestRankService {
                 );
             }
         }
+        return complete;
     }
 
     private static void cleanupIfOffline(MinecraftServer minecraftServer, UUID playerId, Object user) {
@@ -479,6 +500,7 @@ public final class QuestRankService {
         QuestRankSettings settings = QuestRankConfig.get();
         SyncSummary last = lastSummary();
         return "enabled=" + settings.enabled()
+                + " scope=team"
                 + " mappings=" + settings.table().size()
                 + " sweep=" + settings.sweepIntervalSeconds() + "s"
                 + " resetTeamProgress=" + settings.resetRankQuestTeamProgress()

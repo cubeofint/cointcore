@@ -8,13 +8,14 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Per-player completed rank-quest ids. Team FTB progress is never stored here.
+ * Durable earned rank-quest ids and explicit admin revocations per player.
  */
 public final class QuestRankCompletionStore {
     private final Map<UUID, Set<Long>> completedByPlayer = new HashMap<>();
+    private final Map<UUID, Set<Long>> revokedByPlayer = new HashMap<>();
 
     public synchronized boolean record(UUID playerId, long questId) {
-        if (playerId == null) {
+        if (playerId == null || revokedByPlayer.getOrDefault(playerId, Set.of()).contains(questId)) {
             return false;
         }
         return completedByPlayer.computeIfAbsent(playerId, ignored -> new LinkedHashSet<>()).add(questId);
@@ -36,6 +37,27 @@ public final class QuestRankCompletionStore {
             completedByPlayer.remove(playerId);
         }
         return removed;
+    }
+
+    public synchronized int revoke(UUID playerId, Set<Long> questIds) {
+        if (playerId == null || questIds == null || questIds.isEmpty()) {
+            return 0;
+        }
+        revokedByPlayer.computeIfAbsent(playerId, ignored -> new LinkedHashSet<>()).addAll(questIds);
+        return forget(playerId, questIds);
+    }
+
+    public synchronized Map<UUID, Set<Long>> revokedSnapshot() {
+        Map<UUID, Set<Long>> copy = new LinkedHashMap<>();
+        revokedByPlayer.forEach((id, quests) -> copy.put(id, Set.copyOf(quests)));
+        return copy;
+    }
+
+    synchronized void loadRevoked(Map<UUID, Set<Long>> loaded) {
+        revokedByPlayer.clear();
+        if (loaded != null) {
+            loaded.forEach(this::revoke);
+        }
     }
 
     public synchronized boolean has(UUID playerId, long questId) {
@@ -70,6 +92,7 @@ public final class QuestRankCompletionStore {
 
     synchronized void replaceAll(Map<UUID, Set<Long>> loaded) {
         completedByPlayer.clear();
+        revokedByPlayer.clear();
         if (loaded == null) {
             return;
         }

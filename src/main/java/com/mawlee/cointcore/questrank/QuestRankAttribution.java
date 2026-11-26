@@ -5,7 +5,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Picks the one player who completed a mapped rank quest.
+ * Fallback recipient when the completing quest's full FTB team cannot be resolved.
  *
  * <p>FTB Quests progress is team-shared. {@code ObjectCompletedEvent} lists every online
  * member in {@code notifiedPlayers}/{@code onlineMembers}, so those lists are not a grant
