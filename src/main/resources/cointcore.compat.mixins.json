@@ -66,6 +66,7 @@
     "ftbessentials.KitCreditClaimMixin",
     "ftbessentials.KitCreditSuggestMixin",
     "ftbessentials.RtpCeilingFloorMixin",
+    "worldedit.VanillaPermissionsProviderMixin",
     "evilcraft.PacketCodecMixin",
     "evilcraft.SharedTankPacketCodecMixin",
     "evilcraft.UpdateWorldSharedTankPacketAccessor",

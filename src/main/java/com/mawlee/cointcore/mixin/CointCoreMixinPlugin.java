@@ -417,6 +417,7 @@ public final class CointCoreMixinPlugin implements IMixinConfigPlugin {
         putAll(map, FTB_RANKS_MIXINS, "ftbranks");
         putAll(map, FTB_TEAMS_MIXINS, "ftbteams");
         putAll(map, FTB_ESSENTIALS_MIXINS, "ftbessentials");
+        putAll(map, Set.of("com.mawlee.cointcore.mixin.worldedit.VanillaPermissionsProviderMixin"), "worldedit", "luckperms");
         putAll(map, EVILCRAFT_MIXINS, "evilcraft");
         putAll(map, NATURESAURA_MIXINS, "naturesaura");
         putAll(map, FORBIDDEN_ARCANUS_MIXINS, "forbidden_arcanus");
